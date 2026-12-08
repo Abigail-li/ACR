@@ -1,0 +1,48 @@
+# Secrets and local configuration
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+*.p12
+*.pfx
+credentials*
+secrets*
+
+# Python caches and environments
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+
+# Generated data, checkpoints, caches, and figures
+data/
+outputs/
+output/
+figures/
+tmp/
+*.tmp
+
+# Runtime artifacts may contain full private conversation histories.
+*.json
+*.jsonl
+*.csv
+*.npy
+*.npz
+*.log
+*.pkl
+*.pickle
+*.pt
+*.pth
+*.safetensors
+*.zip
+
+# Persistent vector stores and model caches
+vector_store/
+.cache/
+
+# Editor and operating-system files
+.idea/
+.vscode/
+.DS_Store
+Thumbs.db

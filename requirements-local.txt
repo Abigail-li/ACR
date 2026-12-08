@@ -1,0 +1,5 @@
+# Optional: in-process Transformers inference. Not needed for API/local servers.
+-r requirements.txt
+torch==2.4.1
+transformers==4.44.2
+accelerate>=0.26,<2
