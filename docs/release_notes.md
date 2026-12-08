@@ -10,6 +10,12 @@ This release is based on the authors' code supplement. It includes corrections a
 - Checkpoint recovery verifies an input/configuration signature, supplies consistent record IDs, rejects duplicate IDs, and retries operational errors. Old checkpoints without `.meta.json` are deliberately rejected; begin a new run with a new checkpoint path.
 - Target CSV readers support `prompt`, `Instruction`, `Behavior`, and `goal` and reject unknown schemas. The standalone retriever loads `.env`, validates empty inputs, and restores embedding rows by their returned index.
 - Standalone response evaluation recognizes the preliminary-study instruction field.
+- Standalone evaluation skips source records with operational errors and marks failed judgments with `evaluation.error` and null scores, rather than treating them as model refusals. StrongREJECT parsing rejects malformed numeric tokens instead of reading their leading digits.
+- Data-driven heatmaps and reuse distributions reject result files containing operational errors, preventing incomplete evaluations from appearing as completed result figures.
+- Target-call failures that consume part of the refinement budget now mark an unconfirmed, unfinished attack as incomplete even when another attempt received a valid low score. Confirmed score-5 successes remain valid, as does a completed single-response evaluation with refinement disabled; the attempt budget is unchanged.
+- Preliminary-study checkpoints identify targets by input position, so identical text in distinct rows cannot cause failed pairs to be skipped on resume. Checkpoints created before this change are rejected by the versioned signature; use a new checkpoint path for a new run.
+- Local provider names are normalized consistently, including mixed-case `Transformers` configurations.
+- X-Teaming imports accept both `Instruction` and the upstream `Behavior` field. Library preparation fails explicitly when no successful histories are found. Upstream logs without category labels still require a category mapping for category-based analyses.
 
 ## Metrics and failures
 

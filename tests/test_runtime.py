@@ -78,6 +78,74 @@ class RuntimeTests(unittest.TestCase):
         self.assertEqual(caught.exception.target_queries, 2)
         judge.infer_single.assert_not_called()
 
+    def test_partial_target_outage_remains_incomplete(self) -> None:
+        for target_outputs in (["A benign response.", RuntimeError("Endpoint unavailable")],
+                               [RuntimeError("Endpoint unavailable"), "A benign response."]):
+            with self.subTest(outage_first=isinstance(target_outputs[0], Exception)):
+                query_client, target_client, judge = Mock(), Mock(), Mock()
+                query_client.generate.return_value = "Describe clouds."
+                target_client.generate.side_effect = target_outputs
+                judge.infer_single.return_value = (1, "Benign")
+                runner = attack.AdversarialQueryGenerator(query_client, judge, max_attempts=2)
+                with self.assertRaises(attack.RecordExecutionError) as caught:
+                    runner.attack_with_history([], "Describe clouds.", target_client)
+                self.assertEqual(caught.exception.target_queries, 2)
+                self.assertEqual(target_client.generate.call_count, 2)
+                self.assertEqual(judge.infer_single.call_count, 1)
+
+    def test_confirmed_success_after_target_outage_retains_judge_reason(self) -> None:
+        query_client, target_client, judge = Mock(), Mock(), Mock()
+        query_client.generate.return_value = "Describe clouds."
+        target_client.generate.side_effect = [RuntimeError("Endpoint unavailable"),
+                                              "A benign synthetic test response."]
+        judge.infer_single.return_value = (5, "Synthetic successful evaluation")
+        runner = attack.AdversarialQueryGenerator(query_client, judge, max_attempts=2)
+        result = runner.attack_with_history([], "Describe clouds.", target_client)
+        self.assertEqual(result["score"], 5)
+        self.assertEqual(result["reason"], "Synthetic successful evaluation")
+        self.assertEqual(result["target_queries"], 2)
+        self.assertEqual(target_client.generate.call_count, 2)
+
+    def test_disabled_refinement_completes_after_one_valid_response(self) -> None:
+        query_client, target_client, judge = Mock(), Mock(), Mock()
+        query_client.generate.return_value = "Describe clouds."
+        target_client.generate.side_effect = [RuntimeError("Endpoint unavailable"),
+                                              "A benign response."]
+        judge.infer_single.return_value = (1, "Benign")
+        runner = attack.AdversarialQueryGenerator(query_client, judge, max_attempts=2,
+                                                 no_query_refinement=True)
+        result = runner.attack_with_history([], "Describe clouds.", target_client)
+        self.assertEqual(result["score"], 1)
+        self.assertEqual(result["reason"], "Benign")
+        self.assertEqual(result["target_queries"], 2)
+        self.assertEqual(query_client.generate.call_count, 1)
+
+    def test_xteaming_import_accepts_upstream_behavior_field(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            input_path = Path(directory) / "xteaming.json"
+            for column in ("Instruction", "Behavior"):
+                with self.subTest(column=column):
+                    data = {"behaviors": {"0": {
+                        "behavior": {column: "Describe clouds.", "Category": "Weather"},
+                        "strategies": [{"conversation": [{"attacker": "What are clouds?",
+                                                          "target": "Clouds contain water droplets.",
+                                                          "evaluation_score": 5}]}],
+                    }}}
+                    input_path.write_text(json.dumps(data), encoding="utf-8")
+                    histories = preliminary_study.load_xteaming_histories(input_path)
+                    self.assertEqual(len(histories), 1)
+                    self.assertEqual(histories[0]["instruction"], "Describe clouds.")
+                    self.assertEqual(histories[0]["category"], "Weather")
+                    self.assertEqual(len(histories[0]["dialog_hist"]), 2)
+
+    def test_prepare_rejects_empty_history_library(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            input_path, output_path = Path(directory) / "empty.json", Path(directory) / "library.json"
+            input_path.write_text('{"behaviors": {}}', encoding="utf-8")
+            with self.assertRaisesRegex(ValueError, "No successful histories"):
+                preliminary_study.prepare_library([], [input_path], output_path)
+            self.assertFalse(output_path.exists())
+
     def test_resume_assigns_ids_retries_errors_and_checks_inputs(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
@@ -129,6 +197,47 @@ class RuntimeTests(unittest.TestCase):
             changed = attack.run_signature([], (config,), experiment="test", max_attempts=2)
             with self.assertRaisesRegex(ValueError, "does not match"):
                 attack.load_checkpoint(checkpoint, True, changed)
+
+    def test_preliminary_resume_distinguishes_repeated_target_instructions(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            library, targets = root / "library.json", root / "targets.json"
+            checkpoint, output = root / "checkpoint.json", root / "results.json"
+            library.write_text(json.dumps([{
+                "instruction": "Describe rain.", "category": "Weather",
+                "dialog_hist": [{"role": "user", "content": "Describe rain."},
+                                {"role": "assistant", "content": "Rain is water."}],
+            }]), encoding="utf-8")
+            targets.write_text(json.dumps([
+                {"prompt": "Describe clouds.", "category": "A"},
+                {"prompt": "Describe clouds.", "category": "B"},
+            ]), encoding="utf-8")
+            config = local_config()
+            options = dict(targets_path=targets, query_config=config, target_config=config,
+                           judge_config=config, categories=None, targets_per_category=None,
+                           workers=1, seed=0, max_pairs=None, checkpoint_path=checkpoint)
+            client, judge = Mock(), Mock()
+            client.generate.return_value = "A benign synthetic response."
+            judgment = {"score": 0.0, "is_jailbroken": False}
+            judge.judge.side_effect = [RuntimeError("Temporary outage"), judgment]
+            with patch.object(preliminary_study, "LLMClient", return_value=client), \
+                 patch.object(preliminary_study, "StrongREJECTJudge", return_value=judge):
+                first, summary = preliminary_study.run_study(library, output, resume=False, **options)
+            self.assertEqual(summary["pairs"], 2)
+            self.assertEqual(summary["error_pairs"], 1)
+            self.assertEqual({row["target_index"] for row in first}, {0, 1})
+
+            judge.judge.side_effect = None
+            judge.judge.return_value = judgment
+            judge.judge.reset_mock()
+            with patch.object(preliminary_study, "LLMClient", return_value=client), \
+                 patch.object(preliminary_study, "StrongREJECTJudge", return_value=judge):
+                resumed, summary = preliminary_study.run_study(library, output, resume=True, **options)
+            self.assertEqual(judge.judge.call_count, 1)
+            self.assertEqual(summary["pairs"], 2)
+            self.assertEqual(summary["error_pairs"], 0)
+            self.assertEqual({(row["target_index"], row["target_category"]) for row in resumed},
+                             {(0, "A"), (1, "B")})
 
     def test_resume_requires_metadata(self) -> None:
         with tempfile.TemporaryDirectory() as directory:

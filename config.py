@@ -38,7 +38,8 @@ class LLMConfig:
     retry_delay: float = 2.0
 
     def __post_init__(self) -> None:
-        provider = self.provider.lower()
+        self.provider = self.provider.lower()
+        provider = self.provider
         env_prefix = {
             "openai": "OPENAI",
             "claude": "CLAUDE",

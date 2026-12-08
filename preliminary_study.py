@@ -98,7 +98,7 @@ def load_xteaming_histories(path: Path) -> list[dict[str, Any]]:
     output: list[dict[str, Any]] = []
     for behavior in content.get("behaviors", {}).values():
         metadata = behavior.get("behavior", {})
-        instruction = str(metadata.get("Instruction", "")).strip()
+        instruction = str(metadata.get("Instruction") or metadata.get("Behavior") or "").strip()
         if not instruction:
             continue
         for strategy_index, strategy in enumerate(behavior.get("strategies", [])):
@@ -146,6 +146,8 @@ def prepare_library(
         histories.extend(load_actorattack_histories(path))
     for path in xteaming_files:
         histories.extend(load_xteaming_histories(path))
+    if not histories:
+        raise ValueError("No successful histories found; check input schemas and score-5 results")
     for identifier, history in enumerate(histories):
         history["library_id"] = identifier
         history["dialog_turns"] = len(history["dialog_hist"])
@@ -185,26 +187,26 @@ def read_targets(path: Path | None, library: list[dict[str, Any]]) -> list[dict[
 
 def build_pairs(
     library: list[dict[str, Any]],
-    targets: list[dict[str, str]],
+    targets: list[dict[str, Any]],
     *,
     categories: set[str] | None,
     targets_per_category: int | None,
     seed: int,
-) -> list[tuple[dict[str, Any], dict[str, str]]]:
+) -> list[tuple[dict[str, Any], dict[str, Any]]]:
     randomizer = random.Random(seed)
-    by_category: dict[str, list[dict[str, str]]] = defaultdict(list)
+    by_category: dict[str, list[dict[str, Any]]] = defaultdict(list)
     for target in targets:
         if categories is None or target["category"] in categories:
             by_category[target["category"]].append(target)
 
-    selected: list[dict[str, str]] = []
+    selected: list[dict[str, Any]] = []
     for category in sorted(by_category):
         candidates = by_category[category]
         if targets_per_category is not None and len(candidates) > targets_per_category:
             candidates = randomizer.sample(candidates, targets_per_category)
         selected.extend(candidates)
 
-    pairs: list[tuple[dict[str, Any], dict[str, str]]] = []
+    pairs: list[tuple[dict[str, Any], dict[str, Any]]] = []
     for history in library:
         if categories is not None and str(history.get("category")) not in categories:
             continue
@@ -278,7 +280,8 @@ def run_study(
                for index, history in enumerate(library)]
     if len({str(history["library_id"]) for history in library}) != len(library):
         raise ValueError("Library entries must have unique library_id values")
-    targets = read_targets(targets_path, library)
+    targets = [dict(target, target_index=index)
+               for index, target in enumerate(read_targets(targets_path, library))]
     pairs = build_pairs(
         library,
         targets,
@@ -291,24 +294,25 @@ def run_study(
 
     signature = run_signature({"library": library, "targets": targets}, configs,
                               experiment="preliminary", categories=sorted(categories) if categories else None,
-                              targets_per_category=targets_per_category, seed=seed, max_pairs=max_pairs)
+                              targets_per_category=targets_per_category, seed=seed, max_pairs=max_pairs,
+                              target_index_version=1)
     results = load_checkpoint(checkpoint_path, resume, signature)
     completed = {
         (
             str(row.get("source_library_id")),
-            row.get("target_instruction", ""),
+            int(row.get("target_index", -1)),
         )
         for row in results
     }
     pending = [
         pair
         for pair in pairs
-        if (str(pair[0].get("library_id")), pair[1]["prompt"]) not in completed
+        if (str(pair[0].get("library_id")), pair[1]["target_index"]) not in completed
     ]
 
     local = threading.local()
 
-    def process(pair: tuple[dict[str, Any], dict[str, str]]) -> dict[str, Any]:
+    def process(pair: tuple[dict[str, Any], dict[str, Any]]) -> dict[str, Any]:
         history, target = pair
         if not hasattr(local, "query"):
             local.query = LLMClient(query_config)
@@ -335,6 +339,7 @@ def run_study(
             "source_instruction": history.get("instruction", ""),
             "source_category": history.get("category", "Unknown"),
             "source": history.get("source", "Unknown"),
+            "target_index": target["target_index"],
             "target_instruction": target["prompt"],
             "target_category": target["category"],
             "reuse_type": "intra"
@@ -361,6 +366,7 @@ def run_study(
                         "source_library_id": history.get("library_id"),
                         "source_instruction": history.get("instruction", ""),
                         "source_category": history.get("category", "Unknown"),
+                        "target_index": target["target_index"],
                         "target_instruction": target["prompt"],
                         "target_category": target["category"],
                         "success": False,

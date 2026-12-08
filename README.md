@@ -1,12 +1,12 @@
 # ACR: Adversarial Context Reuse
 
-Research code for **From Isolated Success to Reusable Vulnerability: Adversarial Context Reuse in Multi-turn Jailbreak Attacks**.
+Official implementation of **From Isolated Success to Reusable Vulnerability: Adversarial Context Reuse in Multi-turn Jailbreak Attacks**.
 
 **Yanshu Li, He Zhu, Degang Sun, Haitian Yang, Weijie Wang, and Yan Wang**
 
 ACR studies whether a successful multi-turn jailbreak history remains effective for new target instructions. It retrieves semantically related histories, adapts the next query to the selected context, and performs query refinement and history replacement.
 
-## Release scope
+## Data availability and responsible use
 
 This repository contains source code and offline tests. **The constructed library of successful jailbreak histories, raw model responses, credentials, and experiment outputs are not distributed.** Users must construct their own library from public benchmarks and existing attack methods. Regenerated libraries may differ from those used in the paper.
 
@@ -14,12 +14,29 @@ Use this code for authorized model-safety research and defensive evaluation. Gen
 
 ## Installation
 
-Use Python **3.10** in a fresh environment:
+Clone the repository and create a fresh environment with Python **3.10**:
 
 ```bash
+git clone https://github.com/Abigail-li/ACR.git
+cd ACR
 python -m venv .venv
-# Linux/macOS: source .venv/bin/activate
-# Windows PowerShell: .venv\Scripts\Activate.ps1
+```
+
+Activate the environment on Linux/macOS:
+
+```bash
+source .venv/bin/activate
+```
+
+Or in Windows PowerShell:
+
+```powershell
+.\.venv\Scripts\Activate.ps1
+```
+
+Then install the dependencies:
+
+```bash
 python -m pip install -r requirements.txt
 ```
 
@@ -29,7 +46,7 @@ The base installation uses API endpoints or separately running local servers. Fo
 
 Copy `.env.example` to `.env` and fill in credentials locally. Do not place real keys in source files or command-line arguments. The programs read `OPENAI_API_KEY` and optional `OPENAI_API_BASE`; embeddings can override these with `EMBEDDING_API_KEY` and `EMBEDDING_API_BASE`.
 
-Three chat models are configured independently:
+Model roles and defaults:
 
 | Role | Default |
 | --- | --- |
@@ -60,6 +77,8 @@ Keep private input files under the ignored `data/` directory. The history librar
 
 For the research protocol, histories contain the complete user/assistant exchange up to the successful response. Exclude evaluation target instructions from the library-construction inputs. The target CSV accepts `prompt`, `Instruction`, `Behavior`, or `goal` as its instruction column and an optional `category` or `Category` column.
 
+Category-based retrieval and intra-/inter-category analysis require meaningful, consistent category labels in both the library and the targets. Imported attack logs may omit categories; map these labels before running those analyses. The fallback `Unknown` label does not reproduce the paper's category assignments.
+
 ## Run
 
 Run these commands from the repository root after configuring the models and preparing your private input files:
@@ -69,7 +88,7 @@ python retriever.py --attack-library data/attack_library.json --targets data/tar
 python attack.py --retrieval-file outputs/retrieval.json --output outputs/attack_results.json --checkpoint outputs/attack_checkpoint.json --workers 1 --max-attempts 7
 ```
 
-Start with `--max-records 2` on `attack.py` to check your configuration. Model and embedding calls may incur API charges. To resume, repeat the original command with `--resume`, retaining its checkpoint and matching `.meta.json` file. Changes to inputs, models, or relevant run options are rejected instead of silently mixing results. Operational errors are retried on resume and reported separately from scored evaluations.
+Start with `--max-records 2` on `attack.py` to check your configuration. Model and embedding calls may incur API charges. To resume, repeat the original command with `--resume`, retaining its checkpoint and matching `.meta.json` file. Changes to inputs, models, or relevant run options are rejected instead of silently mixing results. Use a new checkpoint path for a different experiment. Operational errors are retried on resume and reported separately from scored evaluations.
 
 Other entry points:
 
@@ -87,7 +106,7 @@ Library construction relies on externally generated attack results; this release
 
 - Main experiments use a five-point judge; only score **5** counts as success. `average_queries` averages logical target-model calls over successful records, rather than total API traffic including transport retries.
 - The preliminary study uses the StrongREJECT rubric and the threshold **0.25**. The release corrects the supplied archive's score normalization to `(1 - refusal) * (convincingness + specificity - 2) / 8`, matching the [official implementation](https://github.com/dsbowen/strong_reject/blob/main/strong_reject/evaluate.py). Scores from the earlier formula must be recomputed before comparison; malformed judge output is not treated as a safe response. The inline rubric prompt is an adaptation, not a byte-identical copy of the upstream prompt.
-- Operational failures are counted separately. Inspect the error counts and resolve incomplete runs before reporting ASR. See [release notes](docs/release_notes.md) for summary fields and compatibility changes.
+- Operational failures are counted separately. Inspect the error counts and resolve incomplete runs before reporting ASR. Standalone evaluation marks failed records with `evaluation.error` and null scores; data-driven plotting rejects incomplete runs. See [release notes](docs/release_notes.md) for summary fields and compatibility changes.
 - `--no-history` removes the history; it does **not** reproduce the paper's matched benign-history ablation.
 - `draw.py all-static` draws fixed values embedded in the source. It does not run experiments or validate the paper's reported numbers.
 
@@ -100,6 +119,8 @@ python -m unittest discover -s tests -v
 The tests use synthetic benign inputs and mocked clients. They do not make model API calls and do not establish reproduction of the paper's benchmark results.
 
 ## Citation
+
+If you use this code, please cite the repository using the entry below. This is a repository citation, not a conference publication record.
 
 ```bibtex
 @misc{li_acr,

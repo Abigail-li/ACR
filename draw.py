@@ -308,6 +308,7 @@ def plot_preliminary_heatmap(
     """Figure 1-style category-level StR/ASR matrix from preliminary results."""
     with results_path.open("r", encoding="utf-8") as handle:
         results = json.load(handle)
+    _require_complete_results(results)
     categories = sorted(
         {row["source_category"] for row in results}
         | {row["target_category"] for row in results}
@@ -357,6 +358,7 @@ def plot_reuse_distribution(
     """Figure 4-style distribution of successful targets per context."""
     with results_path.open("r", encoding="utf-8") as handle:
         results = json.load(handle)
+    _require_complete_results(results)
     grouped: dict[int, int] = defaultdict(int)
     for row in results:
         grouped[int(row["dialog_index"])] += int(bool(row.get("success")))
@@ -373,6 +375,20 @@ def plot_reuse_distribution(
     axis.spines[["top", "right"]].set_visible(False)
     fig.tight_layout()
     save_figure(fig, output_prefix, show)
+
+
+def _require_complete_results(results: list[dict[str, Any]]) -> None:
+    """Prevent operational failures from being plotted as model refusals."""
+    if not isinstance(results, list) or not results:
+        raise ValueError("Plotting requires a non-empty list of result records")
+    if any(not isinstance(row, dict) for row in results):
+        raise ValueError("Every result record must be a JSON object")
+    errors = sum(bool(row.get("error")) for row in results)
+    if errors:
+        raise ValueError(
+            f"Results contain {errors} operational errors; resolve the incomplete run "
+            "before generating result plots"
+        )
 
 
 def parse_args() -> argparse.Namespace:
